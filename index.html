@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Absensi Karyawan</title>
+<style>
+:root{--bg:#eef2f4;--card:#fff;--ink:#14293a;--mute:#5b6b78;--line:#cdd8df;--main:#0b6e75;--out:#b4471f;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1c26;--card:#172936;--ink:#e8f0f4;--mute:#9db0bd;--line:#2d4656;--main:#1b8a91;--out:#c65a31;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:520px;margin:auto;padding:16px}section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:12px}
+h1{font-size:1.2rem;margin:4px 0 12px}h2{font-size:1rem;margin:0 0 8px}
+#jam{font-size:3.4rem;font-weight:700;font-variant-numeric:tabular-nums;text-align:center}
+input,select,textarea,button{font:inherit;width:100%;padding:11px;margin:4px 0;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{background:var(--main);color:#fff;border:0;font-weight:600;cursor:pointer}button.out{background:var(--out)}button:disabled{opacity:.5}
+.row{display:flex;gap:8px}ul{list-style:none;padding:0;margin:0}li{border-top:1px solid var(--line);padding:8px 0}
+small,#info{color:var(--mute)}[hidden]{display:none}
+</style></head><body><main>
+<h1 id="judul">Absensi karyawan</h1><p id="info" role="status"></p>
+<section id="login"><input id="nik" placeholder="ID karyawan" autocomplete="username"><input id="pin" type="password" placeholder="PIN" autocomplete="current-password"><button id="masuk">Masuk</button></section>
+<div id="app" hidden>
+<section><div id="jam"></div><div class="row"><button data-absen="Masuk">Masuk</button><button data-absen="Istirahat">Istirahat</button></div><div class="row"><button data-absen="Selesai istirahat">Selesai istirahat</button><button class="out" data-absen="Pulang">Pulang</button></div></section>
+<section><h2>Ajukan izin</h2><select id="jenis"><option>Izin bawa HP</option><option>Dinas luar</option><option>Pulang cepat</option><option>Tukar shift</option><option>Custom</option></select><input id="custom" placeholder="Nama izin (jika Custom)">
+<div class="row"><input id="dari" type="date" aria-label="Dari tanggal"><input id="sampai" type="date" aria-label="Sampai tanggal"></div>
+<textarea id="alasan" placeholder="Alasan"></textarea><button id="kirim">Kirim pengajuan</button></section>
+<section id="admin" hidden><h2>Menunggu persetujuan</h2><ul id="tunggu"></ul></section>
+<section id="rekap" hidden><h2>Absen hari ini dan approval</h2><ul id="semua"></ul></section>
+<section><h2>Riwayat saya</h2><ul id="riwayat"></ul></section>
+<button id="keluar">Keluar</button></div></main>
+<script>
+// Tempel URL Web App Google Apps Script di sini
+const API_URL = "";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+let user = null;
+
+async function api(aksi, data = {}) {
+  if (!API_URL) return demo(aksi, data);
+  const r = await fetch(API_URL, {method:"POST", body:JSON.stringify({aksi, ...user, ...data})});
+  const j = await r.json();
+  if (j.error) throw new Error(j.error);
+  return j;
+}
+// Mode demo: data hanya tersimpan di perangkat ini
+function demo(aksi, d) {
+  let db = [];
+  try { db = JSON.parse(localStorage.getItem("absensi")) || []; } catch {}
+  if (aksi === "absen") db.unshift({id:Date.now(), jenis:d.tipe, waktu:new Date().toLocaleString("id-ID"), ket:d.lokasi, status:"Tercatat"});
+  if (aksi === "izin") db.unshift({id:Date.now(), jenis:d.jenis, waktu:d.dari+" s/d "+d.sampai, ket:d.alasan, status:/^(TL|MOD)/i.test(user.nik) ? "Menunggu MOD" : "Menunggu TL"});
+  if (aksi === "putus") { const x = db.find(x => x.id == d.id); x.status = d.status === "Disetujui" && x.status === "Menunggu TL" ? "Menunggu MOD" : d.status; }
+  try { localStorage.setItem("absensi", JSON.stringify(db)); } catch {}
+  const id = user.nik.toUpperCase();
+  const role = id.startsWith("TL") ? "TL" : id.startsWith("MOD") ? "MOD" : id.startsWith("SEC") ? "SECURITY" : "STAFF";
+  return {nama:"Demo " + role, role, riwayat:db, rekap:db.map(x => ({...x, nama:"Demo"})), tunggu:db.filter(x => x.status === "Menunggu " + role)};
+}
+function tampil(j) {
+  $("login").hidden = true; $("app").hidden = false;
+  $("judul").textContent = "Halo, " + j.nama;
+  $("admin").hidden = !["TL","MOD"].includes(j.role);
+  $("rekap").hidden = j.role !== "SECURITY";
+  $("semua").innerHTML = (j.rekap || []).map(x => `<li><b>${esc(x.nama)}</b>: ${esc(x.jenis)}, ${esc(x.status)}<br><small>${esc(x.waktu)}</small></li>`).join("") || "<li>Belum ada catatan.</li>";
+  $("riwayat").innerHTML = j.riwayat.map(x => `<li><b>${esc(x.jenis)}</b>, ${esc(x.status)}<br><small>${esc(x.waktu)} ${esc(x.ket)}</small></li>`).join("") || "<li>Belum ada catatan.</li>";
+  $("tunggu").innerHTML = (j.tunggu || []).map(x => `<li><b>${esc(x.nama || "Demo")}</b>: ${esc(x.jenis)}<br><small>${esc(x.waktu)}, ${esc(x.ket)}</small><div class="row"><button data-id="${esc(x.id)}" data-s="Disetujui">Setujui</button><button class="out" data-id="${esc(x.id)}" data-s="Ditolak">Tolak</button></div></li>`).join("") || "<li>Tidak ada pengajuan.</li>";
+}
+async function jalankan(btn, fn, pesan) {
+  btn.disabled = true; $("info").textContent = "Memproses...";
+  try { tampil(await fn()); $("info").textContent = pesan; }
+  catch (e) { $("info").textContent = "Gagal: " + e.message; }
+  btn.disabled = false;
+}
+const lokasi = () => new Promise((ok, gagal) => navigator.geolocation.getCurrentPosition(
+  p => ok(p.coords.latitude.toFixed(5) + "," + p.coords.longitude.toFixed(5)),
+  () => gagal(new Error("aktifkan izin lokasi lalu coba lagi")), {enableHighAccuracy:true, timeout:10000}));
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "masuk") { user = {nik:$("nik").value.trim(), pin:$("pin").value}; jalankan(b, () => api("data"), ""); }
+  if (b.dataset.absen) jalankan(b, async () => api("absen", {tipe:b.dataset.absen, lokasi:await lokasi()}), "Absen " + b.dataset.absen.toLowerCase() + " tercatat.");
+  if (b.id === "kirim") {
+    const d = {jenis:$("jenis").value === "Custom" ? $("custom").value.trim() || "Custom" : $("jenis").value, dari:$("dari").value, sampai:$("sampai").value, alasan:$("alasan").value.trim()};
+    if (!d.dari || !d.sampai || !d.alasan || d.sampai < d.dari) { $("info").textContent = "Isi tanggal yang benar dan alasan."; return; }
+    jalankan(b, () => api("izin", d), "Pengajuan terkirim.");
+  }
+  if (b.dataset.id) jalankan(b, () => api("putus", {id:b.dataset.id, status:b.dataset.s}), "Pengajuan " + b.dataset.s.toLowerCase() + ".");
+  if (b.id === "keluar") location.reload();
+});
+setInterval(() => $("jam").textContent = new Date().toLocaleTimeString("id-ID"), 1000);
+if (!API_URL) $("info").textContent = "Mode demo: ID berawalan TL, MOD, atau SEC untuk mencoba peran itu.";
+</script></body></html>
